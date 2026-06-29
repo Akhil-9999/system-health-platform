@@ -1,0 +1,180 @@
+{
+  "title": "Infrastructure Health Overview",
+  "uid": "infra-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-3h", "to": "now" },
+  "tags": ["infrastructure", "aws", "kubernetes"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "EC2 CPU Utilisation (avg)",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 70 },
+              { "color": "red", "value": 85 }
+            ]
+          }
+        }
+      },
+      "targets": [{
+        "expr": "avg(aws_ec2_cpu_utilization_percent)",
+        "legendFormat": "CPU %"
+      }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Memory Available (avg)",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 2147483648 },
+              { "color": "green", "value": 4294967296 }
+            ]
+          }
+        }
+      },
+      "targets": [{
+        "expr": "avg(node_memory_available_bytes)",
+        "legendFormat": "Available"
+      }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "K8s Nodes Ready",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "NOT READY", "color": "red" }, "1": { "text": "Ready", "color": "green" } } }
+          ]
+        }
+      },
+      "targets": [{
+        "expr": "min(k8s_node_ready)",
+        "legendFormat": "Ready"
+      }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Active Anomalies",
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 5 }
+            ]
+          }
+        }
+      },
+      "targets": [{
+        "expr": "count(ALERTS{alertstate='firing'})",
+        "legendFormat": "Firing"
+      }]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "EC2 CPU Utilisation by Instance",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "fieldConfig": {
+        "defaults": { "unit": "percent", "min": 0, "max": 100 },
+        "overrides": []
+      },
+      "options": { "tooltip": { "mode": "multi" } },
+      "targets": [{
+        "expr": "aws_ec2_cpu_utilization_percent",
+        "legendFormat": "{{ instance_id }} ({{ instance_type }})"
+      }]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Memory Available",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [{
+        "expr": "node_memory_available_bytes",
+        "legendFormat": "{{ host }}"
+      }]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Network Receive / Transmit Bytes",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "Bps" } },
+      "targets": [
+        { "expr": "rate(node_network_receive_bytes_total[5m])",  "legendFormat": "RX {{ host }}:{{ interface }}" },
+        { "expr": "rate(node_network_transmit_bytes_total[5m])", "legendFormat": "TX {{ host }}:{{ interface }}" }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Network Errors",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        { "expr": "rate(node_network_receive_errors_total[5m])",  "legendFormat": "RX Errors {{ host }}" },
+        { "expr": "rate(node_network_transmit_errors_total[5m])", "legendFormat": "TX Errors {{ host }}" }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "RDS Read / Write Latency",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "expr": "aws_rds_read_latency_seconds",  "legendFormat": "Read {{ db_instance }}" },
+        { "expr": "aws_rds_write_latency_seconds", "legendFormat": "Write {{ db_instance }}" }
+      ]
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "K8s Pod Counts by Phase",
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [{
+        "expr": "k8s_pod_count",
+        "legendFormat": "{{ namespace }} / {{ phase }}"
+      }]
+    },
+    {
+      "id": 40,
+      "type": "table",
+      "title": "Firing Alerts",
+      "gridPos": { "x": 0, "y": 28, "w": 24, "h": 8 },
+      "targets": [{
+        "expr": "ALERTS{alertstate='firing'}",
+        "format": "table",
+        "instant": true
+      }],
+      "transformations": [
+        { "id": "filterFieldsByName", "options": { "include": { "names": ["alertname", "severity", "instance_id", "host", "namespace", "Value"] } } }
+      ]
+    }
+  ]
+}

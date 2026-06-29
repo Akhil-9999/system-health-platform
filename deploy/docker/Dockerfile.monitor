@@ -1,0 +1,12 @@
+FROM golang:1.22-alpine AS builder
+WORKDIR /src
+COPY health-monitor/go.mod health-monitor/go.sum ./
+RUN go mod download
+COPY health-monitor/ .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /monitor ./cmd/monitor
+
+FROM gcr.io/distroless/static-debian12
+COPY --from=builder /monitor /monitor
+USER nonroot:nonroot
+EXPOSE 9100
+ENTRYPOINT ["/monitor"]

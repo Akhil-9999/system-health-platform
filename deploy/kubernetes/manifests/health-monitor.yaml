@@ -1,0 +1,237 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: system-health
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: health-monitor
+  namespace: system-health
+
+---
+# ClusterRole: read-only access to nodes, pods, and events
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: health-monitor
+rules:
+  - apiGroups: [""]
+    resources: [nodes, pods, events, namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, daemonsets]
+    verbs: [get, list, watch]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: health-monitor
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: health-monitor
+subjects:
+  - kind: ServiceAccount
+    name: health-monitor
+    namespace: system-health
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: health-monitor-config
+  namespace: system-health
+data:
+  config.yaml: |
+    port: 9100
+    scrape_interval: 30s
+    store_window: 24h
+    aws:
+      region: us-east-1
+      ec2_enabled: true
+      ecs_enabled: true
+      rds_enabled: true
+      lookback_minutes: 5
+    kubernetes:
+      collect_node_metrics: true
+      collect_pod_metrics: true
+    analysis:
+      z_score_threshold: 3.0
+      iqr_multiplier: 1.5
+      window_size: 60
+      ewma_alpha: 0.1
+    alerting:
+      deduplicate_window: 5m
+      min_severity: warning
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: health-monitor
+  namespace: system-health
+  labels:
+    app: health-monitor
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: health-monitor
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: health-monitor
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9100"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: health-monitor
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+      containers:
+        - name: monitor
+          image: system-health/health-monitor:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 9100
+          envFrom:
+            - secretRef:
+                name: aws-credentials
+          volumeMounts:
+            - name: config
+              mountPath: /config.yaml
+              subPath: config.yaml
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 9100
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 9100
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: config
+          configMap:
+            name: health-monitor-config
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: health-monitor
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: health-monitor
+  namespace: system-health
+  labels:
+    app: health-monitor
+spec:
+  selector:
+    app: health-monitor
+  ports:
+    - name: http
+      port: 9100
+      targetPort: 9100
+
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: health-monitor
+  namespace: system-health
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: health-monitor
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perf-analyzer
+  namespace: system-health
+  labels:
+    app: perf-analyzer
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: perf-analyzer
+  template:
+    metadata:
+      labels:
+        app: perf-analyzer
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8091"
+        prometheus.io/path: "/metrics"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: analyzer
+          image: system-health/perf-analyzer:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8091
+          envFrom:
+            - secretRef:
+                name: aws-credentials
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8091
+            initialDelaySeconds: 20
+            periodSeconds: 15
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: perf-analyzer
+  namespace: system-health
+spec:
+  selector:
+    app: perf-analyzer
+  ports:
+    - name: http
+      port: 8091
+      targetPort: 8091

@@ -1,0 +1,118 @@
+name: CI/CD — System Health Platform
+
+on:
+  push:
+    branches: [main, "release/**"]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.22"
+  PYTHON_VERSION: "3.12"
+  REGISTRY: ghcr.io
+  IMAGE_MONITOR:  ghcr.io/${{ github.repository }}/health-monitor
+  IMAGE_ANALYZER: ghcr.io/${{ github.repository }}/perf-analyzer
+
+jobs:
+
+  monitor-test:
+    name: Health Monitor — Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: health-monitor/go.sum
+      - name: Test with race detector
+        working-directory: health-monitor
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: Coverage gate (>75%)
+        working-directory: health-monitor
+        run: |
+          COV=$(go tool cover -func coverage.out | grep total | awk '{print $3}' | tr -d '%')
+          awk "BEGIN { exit ($COV < 75) }"
+
+  analyzer-test:
+    name: Perf Analyzer — Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install deps
+        run: pip install -r perf-analyzer/requirements.txt pytest pytest-asyncio pytest-cov
+      - name: Run tests
+        run: pytest perf-analyzer/ --cov=perf-analyzer --cov-fail-under=70 -v
+
+  build-push:
+    name: Build & Push
+    needs: [monitor-test, analyzer-test]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push health-monitor
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.monitor
+          push: true
+          tags: ${{ env.IMAGE_MONITOR }}:${{ github.sha }},${{ env.IMAGE_MONITOR }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build & push perf-analyzer
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.analyzer
+          push: true
+          tags: ${{ env.IMAGE_ANALYZER }}:${{ github.sha }},${{ env.IMAGE_ANALYZER }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-staging:
+    name: Deploy — Staging
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v3
+      - name: Configure kubeconfig
+        run: echo "${{ secrets.STAGING_KUBECONFIG }}" | base64 -d > /tmp/kubeconfig
+      - name: Deploy
+        env:
+          KUBECONFIG: /tmp/kubeconfig
+        run: |
+          kubectl set image deployment/health-monitor \
+            monitor=${{ env.IMAGE_MONITOR }}:${{ github.sha }} \
+            -n system-health
+          kubectl set image deployment/perf-analyzer \
+            analyzer=${{ env.IMAGE_ANALYZER }}:${{ github.sha }} \
+            -n system-health
+          kubectl rollout status deployment/health-monitor  -n system-health --timeout=5m
+          kubectl rollout status deployment/perf-analyzer   -n system-health --timeout=5m
+      - name: Smoke test
+        env:
+          KUBECONFIG: /tmp/kubeconfig
+        run: |
+          kubectl port-forward svc/health-monitor 9100:9100 -n system-health &
+          sleep 3
+          curl -f http://localhost:9100/healthz

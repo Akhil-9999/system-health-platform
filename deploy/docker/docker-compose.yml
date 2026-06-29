@@ -1,0 +1,98 @@
+version: "3.9"
+
+networks:
+  syshealth:
+    driver: bridge
+
+volumes:
+  prometheus_data: {}
+  grafana_data: {}
+
+services:
+
+  # ── Health Monitor (Go) ──────────────────────────────────────────────────
+  health-monitor:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.monitor
+    image: system-health/health-monitor:dev
+    ports:
+      - "9100:9100"
+    environment:
+      AWS_REGION: "${AWS_REGION:-us-east-1}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY}"
+      CONFIG_PATH: /config.yaml
+    volumes:
+      - ../../health-monitor/config.yaml:/config.yaml:ro
+      - ~/.kube/config:/root/.kube/config:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9100/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    networks: [syshealth]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+
+  # ── Perf Analyzer (Python) ───────────────────────────────────────────────
+  perf-analyzer:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.analyzer
+    image: system-health/perf-analyzer:dev
+    ports:
+      - "8091:8091"
+    environment:
+      AWS_REGION: "${AWS_REGION:-us-east-1}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY}"
+    depends_on:
+      health-monitor:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [syshealth]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # ── Prometheus ────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../prometheus-rules/alerts.yml:/etc/prometheus/rules/alerts.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"
+      - "--web.enable-admin-api"
+    networks: [syshealth]
+    restart: unless-stopped
+
+  # ── Grafana ───────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.2
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-admin}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/infra-overview.json
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ../grafana-dashboards:/var/lib/grafana/dashboards:ro
+      - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/ds.yml:ro
+      - ./grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dash.yml:ro
+    depends_on: [prometheus]
+    networks: [syshealth]
+    restart: unless-stopped

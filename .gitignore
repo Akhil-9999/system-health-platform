@@ -1,0 +1,28 @@
+# Go
+health-monitor/bin/
+health-monitor/vendor/
+*.exe
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Secrets
+*.pem
+*.key
+.env.local
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+
+# Coverage
+coverage.out
+coverage.xml
+.coverage

@@ -1,0 +1,126 @@
+groups:
+  - name: infrastructure_health
+    interval: 30s
+    rules:
+
+      # ── Node / Host ──────────────────────────────────────────────────────
+      - alert: HighCPUUtilization
+        expr: aws_ec2_cpu_utilization_percent > 85
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High CPU on {{ $labels.instance_id }}"
+          description: "EC2 instance {{ $labels.instance_id }} CPU at {{ $value | humanize }}% for 5m."
+          runbook: "https://wiki.example.com/runbooks/high-cpu"
+
+      - alert: CriticalCPUUtilization
+        expr: aws_ec2_cpu_utilization_percent > 95
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Critical CPU on {{ $labels.instance_id }}"
+          description: "EC2 instance {{ $labels.instance_id }} CPU at {{ $value | humanize }}% for 2m — immediate action required."
+
+      - alert: LowMemoryAvailable
+        expr: node_memory_available_bytes / node_memory_total_bytes < 0.10
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Low memory on {{ $labels.host }}"
+          description: "Less than 10% memory available on {{ $labels.host }}."
+
+      - alert: HighDiskIOWait
+        expr: node_cpu_iowait_jiffies / node_cpu_total_jiffies > 0.20
+        for: 5m
+        labels:
+          severity: warning
+          team: storage
+        annotations:
+          summary: "High I/O wait on {{ $labels.host }}"
+          description: "I/O wait exceeds 20% on {{ $labels.host }} — possible disk saturation."
+
+      - alert: NetworkErrors
+        expr: rate(node_network_receive_errors_total[5m]) > 10
+        for: 2m
+        labels:
+          severity: warning
+          team: networking
+        annotations:
+          summary: "Network receive errors on {{ $labels.interface }}"
+          description: "{{ $value | humanize }} receive errors/s on {{ $labels.host }}:{{ $labels.interface }}."
+
+      # ── Kubernetes ───────────────────────────────────────────────────────
+      - alert: K8sNodeNotReady
+        expr: k8s_node_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "K8s node {{ $labels.node }} not ready"
+          description: "Node {{ $labels.node }} in {{ $labels.zone }} has been NotReady for 1m."
+
+      - alert: K8sNodeMemoryPressure
+        expr: k8s_node_memory_pressure == 1
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "K8s node {{ $labels.node }} under memory pressure"
+
+      - alert: K8sHighPendingPods
+        expr: k8s_pod_count{phase="Pending"} > 5
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High pending pod count in {{ $labels.namespace }}"
+          description: "{{ $value }} pods stuck in Pending in {{ $labels.namespace }} for 5m."
+
+      # ── AWS RDS ──────────────────────────────────────────────────────────
+      - alert: RDSHighLatency
+        expr: aws_rds_read_latency_seconds > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          team: database
+        annotations:
+          summary: "High RDS read latency on {{ $labels.db_instance }}"
+          description: "Read latency {{ $value | humanizeDuration }} exceeds 100ms threshold."
+
+      - alert: RDSLowFreeStorage
+        expr: aws_rds_free_storage_bytes / 1e9 < 10
+        for: 10m
+        labels:
+          severity: critical
+          team: database
+        annotations:
+          summary: "Low free storage on RDS {{ $labels.db_instance }}"
+          description: "Only {{ $value | humanize }}GB free on {{ $labels.db_instance }}."
+
+      # ── ECS ──────────────────────────────────────────────────────────────
+      - alert: ECSHighCPU
+        expr: aws_ecs_cpu_utilization_percent > 80
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High ECS CPU for {{ $labels.service }}"
+
+      - alert: ECSHighMemory
+        expr: aws_ecs_memory_utilization_percent > 85
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High ECS memory for {{ $labels.service }}"
